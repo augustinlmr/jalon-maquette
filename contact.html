@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b2a22">
+<title>Contact · Jalon</title>
+<meta name="description" content="Jalon, une application en développement pour payer ses travaux étape par étape. L'argent est réservé au départ et versé à l'artisan à chaque validation.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230b2a22'/%3E%3Cpath d='M8 17l5 5 11-12' fill='none' stroke='%23c6f24e' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<main id="accueil">
+<section class="section"><div class="wrap split"><div class="head"><h1 class="h2">Votre avis compte.</h1><p>Jalon est au commencement. Dites-nous ce qui vous rassurerait, ou ce qui vous ferait fuir.</p></div>
+<form class="form box-form" id="contact"><fieldset><legend>Vous êtes</legend><label><input type="radio" name="profil" value="particulier" checked>Particulier</label><label><input type="radio" name="profil" value="artisan">Artisan</label></fieldset>
+<label>Prénom<input name="prenom" required autocomplete="off"></label><label>Votre message<textarea name="message" rows="4" required></textarea></label>
+<button class="btn btn-dark">Envoyer</button><p class="note">Maquette : le message n’est pas transmis.</p></form></div></section>
+<section class="section white">
+  <div class="wrap split">
+    <div class="head reveal">
+      <p class="badge badge-light"><i></i>Au commencement</p>
+      <h2>Jalon se construit en ce moment.</h2>
+      <p>Le service n’est pas ouvert et aucune somme n’est collectée. Cette maquette sert à recueillir des avis.</p>
+      <button class="btn btn-dark" data-focus="contact">Donner mon avis</button>
+    </div>
+    <ol class="road reveal">
+      <li class="now"><b>Concept et maquette</b><span>En cours</span></li>
+      <li><b>Retours de particuliers et d’artisans</b><span>À venir</span></li>
+      <li><b>Cadre juridique et prestataire de paiement</b><span>À venir</span></li>
+      <li><b>Premiers chantiers tests</b><span>À venir</span></li>
+    </ol>
+  </div>
+</section>
+</main>
+<script src="icons.js"></script>
+<script src="site.js"></script>
+</body>
+</html>
