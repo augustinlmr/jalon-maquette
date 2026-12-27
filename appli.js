@@ -5,23 +5,34 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const euro = n => n.toLocaleString('fr-FR').replace(/\s/g, '\u202f') + '\u00a0€';
 const icon = id => `<svg class="ic"><use href="#i-${id}"/></svg>`;
-const KEY = 'jalon-demo-1';
+const KEY = 'jalon-demo-2';
 const LABELS = { paid: 'Versée', doing: 'En cours', submitted: 'À valider', disputed: 'Contestée', todo: 'À venir' };
 const STATUS = { demande: ['todo', 'Devis demandé'], devis: ['doing', 'Devis à accepter'], accepte: ['doing', 'Paiement attendu'], actif: ['doing', 'En cours'], fini: ['paid', 'Terminé'] };
 const ARTISAN = 'Entreprise Martin', CLIENT = 'Camille';
 
 const stage = (name, amount, state = 'todo') => ({ name, amount, state, note: '', photos: 0, reason: '' });
+const today = () => new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+/* Argent de départ : 30 000 € fictifs, dont 10 000 € déjà confiés pour le premier chantier */
+function seedBook() {
+  const b = Argent.create(30000);
+  Argent.reserve(b, { project: 1, split: [2000, 2500, 3000, 2500], date: '5 novembre 2026', method: 'Virement de test' });
+  Argent.release(b, { project: 1, stage: 0, date: '18 novembre 2026' });
+  Argent.withdraw(b, { amount: 2000, date: '19 novembre 2026' });
+  Argent.release(b, { project: 1, stage: 1, date: '9 décembre 2026' });
+  return b;
+}
 const seed = () => ({
-  user: null, next: 3,
+  user: null, next: 3, book: seedBook(),
   projects: [
     { id: 1, title: 'Rénovation appartement Nantes', artisan: ARTISAN, client: CLIENT, status: 'actif', need: '',
       stages: [stage('Préparation et démolition', 2000, 'paid'), stage('Plomberie et électricité', 2500, 'paid'),
         { ...stage('Installation et rénovation', 3000, 'submitted'), note: 'Cloisons et sol terminés, les meubles sont posés.', photos: 3 }, stage('Finitions et livraison', 2500)],
-      log: [['check', 'Étape 2 validée', '9 décembre', 2500], ['check', 'Étape 1 validée', '18 novembre', 2000], ['lock', 'Fonds réservés', '5 novembre', 10000], ['doc', 'Devis accepté', '3 novembre', 0]],
+      log: [['check', 'Étape 2 validée', '9 décembre 2026', 2500], ['check', 'Étape 1 validée', '18 novembre 2026', 2000], ['lock', 'Fonds réservés', '5 novembre 2026', 10000], ['doc', 'Devis accepté', '3 novembre 2026', 0]],
       messages: [{ from: 'artisan', text: 'Bonjour, l’étape 3 est prête. Vous pouvez passer quand vous voulez.' }] },
     { id: 2, title: 'Salle de bain à Rezé', artisan: ARTISAN, client: CLIENT, status: 'devis', need: 'Remplacer la baignoire par une douche.',
       stages: [stage('Dépose et préparation', 900), stage('Plomberie et étanchéité', 1900), stage('Carrelage et finitions', 2000)],
-      log: [['doc', 'Devis reçu', '22 décembre', 0]], messages: [] }
+      log: [['doc', 'Devis reçu', '22 décembre 2026', 0]], messages: [] }
   ],
   notifs: [
     { for: 'particulier', text: 'Une étape attend votre validation', project: 1, read: false },
@@ -37,8 +48,8 @@ const role = () => db.user.role;
 const other = () => role() === 'artisan' ? 'particulier' : 'artisan';
 const find = id => db.projects.find(p => p.id === +id);
 const total = p => p.stages.reduce((t, s) => t + s.amount, 0);
-const paid = p => p.stages.reduce((t, s) => t + (s.state === 'paid' ? s.amount : 0), 0);
-const held = p => p.status === 'actif' || p.status === 'fini' ? total(p) - paid(p) : 0;
+const paid = p => Argent.received(db.book, p.id);
+const held = p => Argent.held(db.book, p.id);
 const who = p => role() === 'artisan' ? p.client : p.artisan;
 
 const track = p => p.stages.length ? `<div class="track" role="img" aria-label="${p.stages.filter(s => s.state === 'paid').length} étapes versées sur ${p.stages.length}">${p.stages.map(s => `<i style="--w:${s.amount}" data-s="${s.state}"></i>`).join('')}</div>` : '';
@@ -50,6 +61,23 @@ const row = (ic, title, sub, right = '', state = '', href = '') => {
 const list = (items, empty) => `<div class="card-a">${items.length ? `<ul class="list">${items.join('')}</ul>` : `<p class="empty">${empty}</p>`}</div>`;
 const projectCard = p => `<a class="project" href="#chantier/${p.id}">
   <div class="project-top"><span><b>${esc(p.title)}</b><small>${esc(who(p))}${p.stages.length ? ' · ' + euro(total(p)) : ''}</small></span>${chip(...STATUS[p.status])}</div>${track(p)}</a>`;
+
+/* ---------- Affichage de l'argent ---------- */
+const MOVES = {
+  reserve: ['lock', () => 'Fonds réservés'],
+  release: ['check', m => `Étape ${m.stage + 1} libérée`],
+  refund: ['back', m => `Étape ${m.stage + 1} : part rendue`],
+  withdraw: ['wallet', () => 'Virement vers la banque']
+};
+const account = a => role() === 'artisan'
+  ? { client: 'Client', protege: 'Compte protégé', artisan: 'Votre solde Jalon', banque: 'Votre banque' }[a]
+  : { client: 'Votre banque', protege: 'Compte protégé', artisan: 'Artisan', banque: 'Banque de l’artisan' }[a];
+const moveRow = m => `<li data-s="${m.kind === 'release' ? 'paid' : ''}"><button type="button" class="row" data-do="receipt" data-ref="${m.ref}"><span class="dot">${icon(MOVES[m.kind][0])}</span>
+  <span class="txt"><b>${MOVES[m.kind][1](m)}</b><small>${m.project ? esc(find(m.project).title) + ' · ' : ''}${m.date}</small></span><strong>${euro(m.amount)}</strong></button></li>`;
+/* Petite animation : l'argent passe d'un compte à l'autre */
+const flow = m => `<div class="flow" role="img" aria-label="${euro(m.amount)} : ${account(m.from)} vers ${account(m.to)}"><span>${icon(m.from === 'protege' ? 'lock' : 'wallet')}<small>${account(m.from)}</small></span>
+  <i><b>${euro(m.amount)}</b></i><span class="to">${icon(m.to === 'protege' ? 'lock' : 'wallet')}<small>${account(m.to)}</small></span></div>`;
+const lines = pairs => `<dl class="lines-dl">${pairs.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
 
 /* ---------- Écrans ---------- */
 const VIEWS = {
@@ -69,10 +97,11 @@ const VIEWS = {
     const i = p.stages.findIndex(s => s.state !== 'paid');
     return [p.title, `<div class="cols"><div>
       <div class="card-a dark"><small>Encore protégé · ${esc(who(p))}</small><span class="amount">${euro(held(p))}</span>${track(p)}
-        <small style="margin-top:10px">${euro(paid(p))} versés${p.stages.length ? ' sur ' + euro(total(p)) : ''}</small></div>
+        <small style="margin-top:10px">${euro(paid(p))} versés${p.stages.length ? ' sur ' + euro(total(p)) : ''}</small>
+        <a class="see-money" href="#argent">Voir où est l’argent ›</a></div>
       <h2>Étapes</h2>${list(p.stages.map((s, n) => row(s.state === 'paid' ? 'check' : 'flag', `${n + 1}. ${esc(s.name)}`, LABELS[s.state], euro(s.amount), s.state)), 'Le devis n’est pas encore rédigé.')}
       <h2>Historique</h2>${list(p.log.map(([ic, t, date, a]) => row(ic, esc(t), date, a ? euro(a) : '')), 'Rien pour le moment.')}
-    </div><aside class="first-mobile">${next(p, i)}<div class="card-a"><a class="btn btn-grey" style="width:100%" href="#message/${p.id}">${icon('chat')}&nbsp;Écrire à ${esc(who(p))}</a></div></aside></div>`, true];
+    </div><aside class="first-mobile">${next(p, i)}<div class="card-a stack">${held(p) ? `<button class="btn btn-grey" data-do="proof" data-id="${p.id}">${icon('doc')}&nbsp;Attestation de fonds</button>` : ''}<a class="btn btn-grey" href="#message/${p.id}">${icon('chat')}&nbsp;Ouvrir la discussion</a></div></aside></div>`, true];
   },
 
   nouveau(id) {
@@ -91,15 +120,24 @@ const VIEWS = {
       <button class="btn btn-dark">Envoyer le devis</button></form>`, true];
   },
 
-  paiements() {
-    const moves = db.projects.flatMap(p => p.log.filter(l => l[3]).map(([ic, t, date, a]) => row(ic, esc(t), `${esc(p.title)} · ${date}`, euro(a), ic === 'check' ? 'paid' : '', '#chantier/' + p.id)));
-    const sum = fn => euro(db.projects.reduce((t, p) => t + fn(p), 0));
-    return [role() === 'artisan' ? 'Encaissements' : 'Paiements', `<div class="cols"><div class="card-a dark"><small>Encore réservé</small><span class="amount">${sum(held)}</span></div>
-      <div class="card-a"><small class="muted">Déjà versé</small><div style="font-size:2rem;font-weight:800">${sum(paid)}</div></div></div><h2>Mouvements</h2>${list(moves, 'Aucun mouvement.')}`];
+  argent() {
+    const b = db.book, pro = role() === 'artisan', bal = a => Argent.balance(b, a);
+    const moves = b.moves.filter(m => pro || m.kind !== 'withdraw');
+    const sum = kind => b.moves.reduce((t, m) => t + (m.kind === kind ? m.amount : 0), 0);
+    const node = (ic, name, amount, note, main) => `<li${main ? ' class="main"' : ''}><span class="dot">${icon(ic)}</span><span class="txt"><b>${name}</b><small>${note}</small></span><strong>${euro(amount)}</strong></li>`;
+    const safe = node('lock', 'Compte protégé', bal('protege'), pro ? 'Garanti présent, pas encore à vous' : 'Ni à vous, ni à l’artisan pour l’instant', true);
+    const circuit = pro
+      ? node('user', 'Payé par vos clients', sum('reserve'), 'Depuis le début') + safe + node('wallet', 'Votre solde Jalon', bal('artisan'), sum('withdraw') ? `${euro(sum('withdraw'))} déjà virés en banque` : 'Disponible')
+      : node('wallet', 'Votre banque', bal('client'), 'Argent fictif disponible') + safe + node('user', 'Versé aux artisans', sum('release'), 'Après vos validations');
+    const kept = db.projects.filter(held);
+    return ['Argent protégé', `<ol class="circuit">${circuit}</ol>
+      <p class="muted explain">Le compte protégé serait tenu par un prestataire de paiement autorisé. Ici, il est simulé.</p>
+      <h2>Protégé en ce moment</h2>${list(kept.map(p => row('lock', esc(p.title), esc(who(p)), euro(held(p)), 'submitted', '#chantier/' + p.id)), 'Rien n’est protégé pour le moment.')}
+      <h2>Mouvements</h2>${list(moves.slice().reverse().map(moveRow), 'Aucun mouvement.')}`];
   },
 
   messages() {
-    return ['Messages', list(db.projects.map(p => row('chat', esc(who(p)), esc(p.messages.at(-1)?.text || 'Démarrer la conversation · ' + p.title), '›', '', '#message/' + p.id)), 'Aucune conversation.')];
+    return ['Messages', '<p class="empty wide-only">Choisissez une conversation à gauche.</p><div class="narrow-only">' + list(db.projects.map(p => row('chat', esc(who(p)), esc(p.messages.at(-1)?.text || 'Démarrer la conversation · ' + p.title), '›', '', '#message/' + p.id)), 'Aucune conversation.') + '</div>'];
   },
 
   message(id) {
@@ -119,10 +157,10 @@ const VIEWS = {
   profil() {
     return ['Profil', `<div class="card-a"><h3>${esc(db.user.name)}</h3><p class="muted">Compte ${role()} de démonstration</p></div>
       <h2>Réglages</h2><div class="card-a"><div class="btns" style="flex-direction:column">
+      ${installed() ? '' : `<button class="btn btn-lime" data-do="install">Installer l’application</button>`}
       <button class="btn btn-grey" data-do="reset">Réinitialiser la démo</button>
-      <a class="btn btn-grey" href="index.html">Retour au site</a>
       <button class="btn btn-dark" data-do="logout">Se déconnecter</button></div></div>
-      <p class="note">Projet en cours de développement. Aucune somme réelle n’est en jeu et rien n’est envoyé.</p>`];
+      <p class="note">Projet en cours de développement. Aucune somme réelle n’est en jeu et rien n’est envoyé. <a href="index.html">À propos de Jalon</a></p>`];
   }
 };
 
@@ -154,48 +192,114 @@ function next(p, i) {
     btn('resume', 'Convenir d’une reprise'), `<p class="quote">${esc(s.reason)}</p>`);
 }
 
-/* ---------- Connexion ---------- */
+/* ---------- Accueil et connexion ---------- */
+/* Illustration de bienvenue : l'argent part du client, attend au cadenas, puis va à l'artisan */
+const SCENE = `<svg class="scene" viewBox="0 0 560 400" role="img" aria-label="Le client paie, l’argent attend à l’abri, puis l’artisan le reçoit">
+  <circle cx="290" cy="214" r="172" fill="#143a30"/>
+  <g fill="#3c6b5c"><circle cx="478" cy="42" r="3"/><circle cx="500" cy="42" r="3"/><circle cx="522" cy="42" r="3"/><circle cx="478" cy="64" r="3"/><circle cx="500" cy="64" r="3"/><circle cx="522" cy="64" r="3"/><circle cx="38" cy="150" r="3"/><circle cx="60" cy="150" r="3"/><circle cx="38" cy="172" r="3"/><circle cx="60" cy="172" r="3"/></g>
+  <!-- arbre -->
+  <path d="M52 358v-52" stroke="#3c6b5c" stroke-width="7" stroke-linecap="round"/><circle cx="52" cy="284" r="32" fill="#0f7a52"/><circle cx="70" cy="304" r="19" fill="#0c6344"/>
+  <!-- maison : à gauche terminée, à droite en travaux -->
+  <path d="M352 170v-34h24v52z" fill="#0c6344"/>
+  <path d="M196 218h94v140h-94z" fill="#f1f3f2"/>
+  <path d="M290 218h94v140h-94z" fill="#1b4b3e"/>
+  <path d="M290 254h94M290 289h94M290 324h94M322 218v36M354 254v35M322 289v35M354 324v34" stroke="#2f6555" stroke-width="3"/>
+  <path d="M172 222L290 132l118 90z" fill="#0f7a52"/><path d="M290 132l118 90H290z" fill="#0c6344"/>
+  <rect x="212" y="240" width="34" height="38" rx="5" fill="#c6f24e"/><path d="M229 240v38M212 259h34" stroke="#f1f3f2" stroke-width="4"/>
+  <path d="M250 358v-52a8 8 0 018-8h22a8 8 0 018 8v52z" fill="#0b2a22"/><circle cx="279" cy="331" r="3.5" fill="#c6f24e"/>
+  <rect x="318" y="242" width="38" height="40" rx="5" fill="#0b2a22" stroke="#ffab2e" stroke-width="3" stroke-dasharray="7 6"/>
+  <!-- échafaudage -->
+  <g stroke="#ffab2e" stroke-width="5" stroke-linecap="round"><path d="M404 190v168M486 190v168"/><path d="M404 296l82-62M404 358l82-60" stroke-width="3" opacity=".6"/></g>
+  <rect x="394" y="232" width="102" height="9" rx="4" fill="#ffcf7a"/><rect x="394" y="294" width="102" height="9" rx="4" fill="#ffcf7a"/>
+  <!-- artisan -->
+  <g stroke-linecap="round"><path d="M440 206v24M453 206v24" stroke="#c9d8d1" stroke-width="9"/><path d="M434 176l-24-12" stroke="#ffab2e" stroke-width="9"/><path d="M410 164l-8-20" stroke="#f1f3f2" stroke-width="4"/><path d="M459 178l12 20" stroke="#ffab2e" stroke-width="9"/></g>
+  <rect x="388" y="134" width="24" height="11" rx="4" fill="#c6f24e"/>
+  <rect x="430" y="166" width="33" height="44" rx="12" fill="#ffab2e"/><circle cx="446" cy="150" r="13" fill="#a8704a"/><path d="M430 148a16 16 0 0132 0z" fill="#ffcf7a"/><path d="M427 148h38" stroke="#ffcf7a" stroke-width="4" stroke-linecap="round"/>
+  <!-- client -->
+  <g stroke-linecap="round"><path d="M126 326v28M140 326v28" stroke="#c9d8d1" stroke-width="10"/><path d="M118 292l-10 22M148 292l16-16" stroke="#f1f3f2" stroke-width="9"/></g>
+  <rect x="115" y="282" width="36" height="50" rx="13" fill="#f1f3f2"/><circle cx="133" cy="263" r="15" fill="#e6b48c"/><path d="M118 262a15 15 0 0130-3c-9 1-15-2-19-5-2 4-6 7-11 8z" fill="#4a3024"/>
+  <!-- pot de peinture -->
+  <path d="M508 336h28l-3 22h-22z" fill="#f1f3f2"/><path d="M508 336h28v6h-28z" fill="#c6f24e"/><path d="M510 336a12 12 0 0124 0" fill="none" stroke="#c9d8d1" stroke-width="2.5"/>
+  <path d="M14 360h532" stroke="#3c6b5c" stroke-width="5" stroke-linecap="round"/>
+  <!-- trajet de l'argent -->
+  <g class="route" fill="none" stroke="#c6f24e" stroke-width="4" stroke-linecap="round" stroke-dasharray="3 11"><path d="M133 236C136 130 180 66 246 60"/><path d="M334 60c60 2 104 26 111 66"/></g>
+  <rect x="252" y="22" width="76" height="76" rx="23" fill="#c6f24e"/>
+  <g fill="none" stroke="#0b2a22" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><rect x="273" y="57" width="34" height="25" rx="6"/><path d="M280 57v-7a10 10 0 0120 0v7"/></g>
+</svg>`;
+
 function auth(mode, preset) {
-  const signup = mode === 'inscription';
   const radio = v => `<label><input type="radio" name="role" value="${v}" ${(preset || 'particulier') === v ? 'checked' : ''}>${v === 'artisan' ? 'Artisan' : 'Particulier'}</label>`;
-  return `<div class="auth"><div class="auth-card"><a class="logo" href="index.html"><i>${icon('check')}</i>Jalon</a>
-    <h1>${signup ? 'Créer un compte' : 'Content de vous revoir'}</h1><p>Démo du projet : aucun mot de passe, rien n’est envoyé.</p>
-    <form class="form" data-form="auth">${signup ? '<label>Prénom<input name="name" required maxlength="24" autocomplete="off" placeholder="Votre prénom"></label>' : ''}
-    <fieldset><legend>Vous êtes</legend>${radio('particulier')}${radio('artisan')}</fieldset>
-    <button class="btn btn-dark">${signup ? 'Créer mon compte démo' : 'Entrer dans la démo'}</button></form>
-    <a class="auth-back" href="#${signup ? 'connexion' : 'inscription'}">${signup ? 'J’ai déjà un compte' : 'Créer un compte'}</a></div></div>`;
+  const roles = `<fieldset><legend>Vous êtes</legend>${radio('particulier')}${radio('artisan')}</fieldset>`;
+  const panel = {
+    bienvenue: `<h2>Bienvenue</h2><p>Le paiement des travaux, étape par étape.</p>
+      <ul class="auth-points"><li>${icon('lock')}Vous payez sur un compte protégé.</li><li>${icon('eye')}L’artisan voit que l’argent est là.</li><li>${icon('check')}Il est payé à chaque étape validée.</li></ul>
+      <div class="form"><a class="btn btn-lime" href="#inscription">Créer un compte</a><a class="btn btn-grey" href="#connexion">J’ai déjà un compte</a></div>`,
+    inscription: `<h2>Créer un compte</h2><p>Aucun mot de passe : c’est une démo.</p>
+      <form class="form" data-form="auth"><label>Prénom<input name="name" required maxlength="24" autocomplete="off" placeholder="Votre prénom"></label>${roles}
+      <button class="btn btn-lime">Commencer</button></form><a class="auth-back" href="#connexion">J’ai déjà un compte</a>`,
+    connexion: `<h2>Content de vous revoir</h2><p>Choisissez un compte de démonstration.</p>
+      <form class="form" data-form="auth">${roles}<button class="btn btn-lime">Entrer</button></form><a class="auth-back" href="#inscription">Créer un compte</a>`
+  }[mode];
+  return `<div class="auth"><section class="auth-hero"><span class="logo"><i>${icon('check')}</i>Jalon</span>
+      <div class="scene-box">${SCENE}</div>
+      <h1>Votre argent à l’abri jusqu’à la fin des travaux.</h1></section>
+    <section class="auth-panel"><div>${panel}<p class="note">Projet en développement. Argent fictif, rien n’est envoyé.</p></div></section></div>`;
 }
 
-/* ---------- Routage ---------- */
-let shown = '';
+/* ---------- Installation ---------- */
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+/* ---------- Navigation ----------
+   L'écran ne défile jamais en entier : seul le contenu bouge, comme dans une application. */
+const PARENT = { chantier: 'accueil', nouveau: 'accueil', notifications: 'accueil', message: 'messages' };
+const depth = (screen, id) => screen === 'nouveau' && id ? 2 : PARENT[screen] ? 1 : 0;
+const scrolls = {};
+let shown = null, shownDepth = 0, steps = 0;
+
+/* Colonne de gauche sur grand écran : la liste reste visible à côté du détail */
+function side(screen, id) {
+  if (screen !== 'chantier' && screen !== 'message' && screen !== 'messages') return '';
+  const chat = screen !== 'chantier';
+  return `<aside class="pane" aria-label="${chat ? 'Conversations' : 'Chantiers'}">${[...db.projects].reverse().map(p => `<a href="#${chat ? 'message' : 'chantier'}/${p.id}"${+id === p.id ? ' aria-current="page"' : ''}>
+    <b>${esc(chat ? who(p) : p.title)}</b><small>${esc(chat ? p.title : who(p))}</small>${chat ? '' : chip(...STATUS[p.status])}</a>`).join('')}</aside>`;
+}
+
 function render() {
   const hash = location.hash.slice(1) || 'accueil';
   const [name, id] = hash.split('/');
   const [base, preset] = name.split('-');
   const root = $('#root');
-  if (base === 'connexion' || base === 'inscription' || !db.user) {
-    root.innerHTML = auth(base === 'connexion' ? 'connexion' : 'inscription', preset);
-    shown = hash;
+  if (!db.user || base === 'connexion' || base === 'inscription') {
+    root.innerHTML = auth(base === 'connexion' || base === 'inscription' ? base : 'bienvenue', preset);
+    shown = null;
     return;
   }
   const screen = VIEWS[name] ? name : 'accueil';
+  const same = shown === hash, now = depth(screen, id);
+  if (shown) scrolls[shown] = $('#view').scrollTop;
   const [title, html, back] = VIEWS[screen](id);
-  const active = { chantier: 'accueil', nouveau: 'accueil', message: 'messages' }[screen] || screen;
+  const active = PARENT[screen] || screen;
   const unread = db.notifs.filter(n => n.for === role() && !n.read).length;
   const badge = unread ? `<span class="count">${unread}</span>` : '';
   const tab = (to, ic, label) => `<a href="#${to}"${active === to ? ' aria-current="page"' : ''}>${icon(ic)}${label}${to === 'accueil' ? badge : ''}</a>`;
-  root.innerHTML = `<div class="shell">
-    <nav class="side-nav" aria-label="Navigation de l’application"><a class="logo" href="index.html"><i>${icon('check')}</i>Jalon</a>
-      <div class="tabs">${tab('accueil', 'home', 'Chantiers')}${tab('paiements', 'wallet', role() === 'artisan' ? 'Revenus' : 'Paiements')}${tab('messages', 'chat', 'Messages')}${tab('profil', 'user', 'Profil')}</div>
-      <div class="side-foot"><span>Démo · données fictives</span><a href="index.html">Retour au site</a></div></nav>
-    <main><div class="bar-top">${back ? `<button class="icon-btn" data-do="back" aria-label="Retour">${icon('back')}</button>` : ''}<h1>${esc(title)}</h1>
-      <div class="role" role="group" aria-label="Voir en tant que">${['particulier', 'artisan'].map(r => `<button data-do="role" data-role="${r}" aria-pressed="${role() === r}">${r === 'artisan' ? 'Artisan' : 'Particulier'}</button>`).join('')}</div>
-      <a class="icon-btn" href="#notifications" aria-label="Notifications, ${unread} non lues" style="position:relative">${icon('bell')}${unread ? `<span class="count" style="position:absolute;top:-4px;right:-4px">${unread}</span>` : ''}</a></div>
-      <div class="view">${html}</div></main></div>`;
-  if (shown !== hash) { scrollTo(0, 0); if (screen === 'message') scrollTo(0, document.body.scrollHeight); }
+  const move = same ? '' : !shown || now === shownDepth ? 'go-fade' : now > shownDepth ? 'go-push' : 'go-pop';
+  root.innerHTML = `<div class="demo-strip"><span>Démo · argent fictif</span>
+      <div class="role" role="group" aria-label="Voir en tant que">${['particulier', 'artisan'].map(r => `<button data-do="role" data-role="${r}" aria-pressed="${role() === r}">${r === 'artisan' ? 'Artisan' : 'Particulier'}</button>`).join('')}</div></div>
+    <div class="shell">
+      <nav class="side-nav" aria-label="Navigation de l’application"><a class="logo" href="#accueil"><i>${icon('check')}</i>Jalon</a>
+        <div class="tabs">${tab('accueil', 'home', 'Chantiers')}${tab('argent', 'lock', 'Argent')}${tab('messages', 'chat', 'Messages')}${tab('profil', 'user', 'Profil')}</div></nav>
+      <main class="app-main"><header class="bar-top">${back ? `<button class="icon-btn" data-do="back" aria-label="Retour">${icon('back')}</button>` : ''}<h1>${esc(title)}</h1>
+        <a class="icon-btn" href="#notifications" aria-label="Notifications, ${unread} non lues">${icon('bell')}${badge}</a></header>
+        <div class="panes">${side(screen, id)}<div class="view view-${screen} ${move}" id="view" tabindex="-1"><div class="view-in">${html}</div></div></div></main></div>`;
+  $('#view').scrollTop = same || move === 'go-pop' ? scrolls[hash] || 0 : 0;
+  if (screen === 'message') toEnd();
   shown = hash;
+  shownDepth = now;
   save();
 }
+function toEnd() { $('#view').scrollTop = $('#view').scrollHeight; }
 
 /* ---------- Actions ---------- */
 let toastTimer;
@@ -205,7 +309,7 @@ function toast(text) {
   $('#toast').classList.add('show');
   toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 2800);
 }
-const log = (p, ic, text, amount = 0) => p.log.unshift([ic, text, 'Aujourd’hui', amount]);
+const log = (p, ic, text, amount = 0) => p.log.unshift([ic, text, today(), amount]);
 const notify = (to, text, p) => db.notifs.push({ for: to, text, project: p.id, read: false });
 function commit(message) { save(); render(); if (message) toast(message); }
 
@@ -214,7 +318,15 @@ function modal(html) { dlg.innerHTML = `<button class="close" data-do="close" ar
 const current = p => p.stages.find(s => s.state !== 'paid');
 
 const ACTIONS = {
-  back() { history.length > 1 ? history.back() : location.hash = 'accueil'; },
+  back() {
+    if (steps > 0) { steps -= 2; history.back(); return; }
+    location.hash = PARENT[location.hash.slice(1).split('/')[0]] || 'accueil';
+  },
+  async install() {
+    if (installPrompt) { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; return; }
+    modal(`<h2 id="dlg-title">Installer Jalon</h2><p>L’icône s’ajoute à votre écran d’accueil et l’application s’ouvre en plein écran.</p>${lines([
+      ['iPhone (Safari)', 'Partager, puis « Sur l’écran d’accueil »'], ['Android (Chrome)', 'Menu ⋮, puis « Installer l’application »'], ['Ordinateur (Chrome)', 'Icône d’installation à droite de l’adresse']])}`);
+  },
   close() { dlg.close(); },
   role(el) { db.user.role = el.dataset.role; commit(`Vous voyez maintenant le côté ${el.dataset.role}`); },
   logout() { db.user = null; save(); location.hash = 'connexion'; },
@@ -225,20 +337,29 @@ const ACTIONS = {
   refuse(el, p) {
     modal(`<h2 id="dlg-title">Demander une modification</h2><form class="form" data-form="refuse" data-id="${p.id}"><label>Ce qu’il faut changer<textarea name="text" rows="3" required maxlength="300"></textarea></label><button class="btn btn-dark">Envoyer à l’artisan</button></form>`);
   },
+  /* Paiement : récapitulatif, code de test, traitement, résultat */
   pay(el, p) {
-    modal(`<h2 id="dlg-title">Réserver les fonds</h2><p>${esc(p.title)}</p><div class="total"><span>Montant</span><span>${euro(total(p))}</span></div>
-      <p class="quote">Paiement simulé. Dans le service prévu, cette étape se ferait chez un prestataire de paiement autorisé. Aucune coordonnée bancaire n’est demandée ici.</p>
-      <div class="form"><button class="btn btn-lime" data-do="confirm-pay" data-id="${p.id}">Simuler le paiement</button></div>`);
+    modal(`<h2 id="dlg-title">Mettre l’argent à l’abri</h2><p>${esc(p.title)} · ${p.stages.length} étape${p.stages.length > 1 ? 's' : ''}</p>
+      <div class="pay-amount">${euro(total(p))}</div>
+      <p class="quote">Cette somme part sur le <b>compte protégé</b>, pas chez l’artisan. Il est payé à chaque étape que vous validez.</p>
+      <form class="form" data-form="method" data-id="${p.id}"><fieldset class="choices"><legend>Payer avec</legend>
+        <label><input type="radio" name="method" value="Carte de test" checked><span><b>Carte de test</b><small>•••• 0000</small></span></label>
+        <label><input type="radio" name="method" value="Virement de test"><span><b>Virement de test</b><small>Depuis votre banque fictive</small></span></label></fieldset>
+        <button class="btn btn-lime">Continuer</button></form>
+      <p class="fake-note">Argent fictif. Aucune coordonnée bancaire n’est demandée.</p>`);
   },
-  'confirm-pay'(el, p) {
-    modal('<div class="center-dlg"><h2 id="dlg-title">Paiement en cours</h2><div class="spinner"></div></div>');
-    setTimeout(() => {
-      if (p.status !== 'accepte') return;
-      p.status = 'actif'; p.stages[0].state = 'doing';
-      log(p, 'lock', 'Fonds réservés', total(p)); notify('artisan', 'Les fonds sont réservés, vous pouvez commencer', p);
-      commit();
-      modal(`<div class="center-dlg"><div class="done">${icon('lock')}</div><h2 id="dlg-title">${euro(total(p))} réservés</h2><p>L’artisan est prévenu et peut commencer.</p><div class="form"><button class="btn btn-dark" data-do="close">Voir le chantier</button></div></div>`);
-    }, 1300);
+  'fill-code'() { $('#code-error').hidden = true; $('[name="code"]', dlg).value = pending.code; $('[data-form="code"] .btn', dlg).focus(); },
+  receipt(el) {
+    const m = db.book.moves.find(x => x.ref === el.dataset.ref), p = find(m.project);
+    modal(`<h2 id="dlg-title">Reçu</h2><div class="pay-amount">${euro(m.amount)}</div>${flow(m)}${lines([
+      ['Opération', MOVES[m.kind][1](m)], ...(p ? [['Chantier', esc(p.title)]] : []), ...(p && m.stage !== undefined ? [['Étape', esc(p.stages[m.stage].name)]] : []),
+      ...(m.method && role() !== 'artisan' ? [['Moyen', m.method]] : []), ['Date', m.date], ['Référence', m.ref]])}<p class="fake-note">Démo, sans valeur. Argent fictif.</p>`);
+  },
+  proof(el, p) {
+    const m = db.book.moves.find(x => x.kind === 'reserve' && x.project === p.id);
+    modal(`<div class="proof"><span class="stamp">Démo, sans valeur</span><div class="done">${icon('lock')}</div><h2 id="dlg-title">Attestation de fonds réservés</h2>
+      <p>La somme ci-dessous est présente sur le compte protégé pour ce chantier.</p><div class="pay-amount">${euro(held(p))}</div>${lines([
+      ['Chantier', esc(p.title)], ['Client', esc(p.client)], ['Artisan', esc(p.artisan)], ['Réservé au départ', euro(m.amount)], ['Déjà versé', euro(paid(p))], ['Réservé le', m.date], ['Référence', m.ref]])}</div>`);
   },
   submit(el, p) {
     modal(`<h2 id="dlg-title">Terminer l’étape</h2><p>${esc(current(p).name)}</p><form class="form" data-form="submit" data-id="${p.id}">
@@ -255,11 +376,12 @@ const ACTIONS = {
   'confirm-approve'(el, p) {
     const i = p.stages.findIndex(s => s.state !== 'paid'), s = p.stages[i];
     if (s?.state !== 'submitted') return dlg.close();
+    const move = Argent.release(db.book, { project: p.id, stage: i, date: today() });
     s.state = 'paid';
     if (p.stages[i + 1]) p.stages[i + 1].state = 'doing'; else p.status = 'fini';
     log(p, 'check', `Étape ${i + 1} validée`, s.amount); notify('artisan', `${euro(s.amount)} débloqués pour l’étape ${i + 1}`, p);
     commit();
-    modal(`<div class="center-dlg"><div class="done">${icon('check')}</div><h2 id="dlg-title">${euro(s.amount)} débloqués</h2><p>Le versement à ${esc(p.artisan)} est demandé.</p><div class="form"><button class="btn btn-dark" data-do="close">Continuer</button></div></div>`);
+    modal(`<div class="center-dlg"><h2 id="dlg-title">${euro(s.amount)} débloqués</h2>${flow(move)}<p>${held(p) ? `${euro(held(p))} restent protégés pour la suite.` : 'Tout le chantier est réglé.'}</p><div class="form"><button class="btn btn-dark" data-do="close">Continuer</button></div></div>`);
   },
   dispute(el, p) {
     modal(`<h2 id="dlg-title">Contester l’étape</h2><p>La somme reste réservée pendant l’examen.</p><form class="form" data-form="dispute" data-id="${p.id}"><label>Ce qui ne va pas<textarea name="reason" rows="3" required maxlength="300"></textarea></label><button class="btn btn-dark">Ouvrir la contestation</button></form>`);
@@ -271,7 +393,38 @@ const ACTIONS = {
   }
 };
 
+let pending = null;
+const newCode = () => String(Math.floor(100000 + Math.random() * 900000));
+
 const FORMS = {
+  method(data, form) {
+    pending = { id: +form.dataset.id, method: data.get('method'), code: newCode() };
+    modal(`<h2 id="dlg-title">Confirmez que c’est vous</h2><p>Dans la vraie vie, votre banque vous enverrait ce code.</p>
+      <button type="button" class="sms" data-do="fill-code"><i>${icon('chat')}</i><span><b>Code de test : ${pending.code}</b><small>Touchez pour le remplir</small></span></button>
+      <form class="form" data-form="code"><label>Code à 6 chiffres<input name="code" required inputmode="numeric" maxlength="6" autocomplete="off"></label>
+      <p class="error" id="code-error" role="alert" hidden>Ce n’est pas le bon code.</p><button class="btn btn-lime">Confirmer</button></form>`);
+  },
+  code(data) {
+    if (data.get('code').trim() !== pending.code) { $('#code-error').hidden = false; return; }
+    const { id, method } = pending, p = find(id);
+    modal('<div class="center-dlg"><h2 id="dlg-title">Paiement en cours</h2><div class="spinner"></div><p>Vérification du solde fictif…</p></div>');
+    setTimeout(() => {
+      if (find(id) !== p || p.status !== 'accepte') return;
+      let move;
+      try { move = Argent.reserve(db.book, { project: id, split: p.stages.map(s => s.amount), date: today(), method }); }
+      catch {
+        const missing = total(p) - Argent.balance(db.book, 'client');
+        modal(`<div class="center-dlg"><div class="done refused">×</div><h2 id="dlg-title">Paiement refusé</h2><p>Il manque ${euro(missing)} sur votre banque fictive. Aucune somme n’a bougé.</p>
+          <div class="form"><button class="btn btn-dark" data-do="refuse" data-id="${id}">Demander un devis modifié</button><button class="btn btn-grey" data-do="close">Fermer</button></div></div>`);
+        return;
+      }
+      p.status = 'actif'; p.stages[0].state = 'doing';
+      log(p, 'lock', 'Fonds réservés', move.amount); notify('artisan', 'Les fonds sont réservés, vous pouvez commencer', p);
+      commit();
+      modal(`<div class="center-dlg"><h2 id="dlg-title">Votre argent est à l’abri</h2>${flow(move)}<p>${esc(p.artisan)} est prévenu et peut commencer. Rien ne lui est versé sans votre validation.</p>
+        <div class="form"><button class="btn btn-dark" data-do="close">Voir le chantier</button><button class="btn btn-grey" data-do="receipt" data-ref="${move.ref}">Voir le reçu</button></div></div>`);
+    }, 1300);
+  },
   auth(data) {
     const r = data.get('role');
     db.user = { role: r, name: (data.get('name') || '').trim() || (r === 'artisan' ? 'Alex' : CLIENT) };
@@ -314,7 +467,7 @@ const FORMS = {
     const p = find(form.dataset.id), text = data.get('text').trim();
     if (!text) return;
     p.messages.push({ from: role(), text });
-    commit(); scrollTo(0, document.body.scrollHeight); $('.send input').focus();
+    commit(); toEnd(); $('.send input').focus();
   }
 };
 
@@ -328,6 +481,9 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   FORMS[e.target.dataset.form](new FormData(e.target), e.target);
 });
-document.addEventListener('input', e => { if (e.target.name === 'amount') sumLines(); });
-addEventListener('hashchange', () => { dlg.close(); render(); });
+document.addEventListener('input', e => {
+  if (e.target.name === 'amount') sumLines();
+  if (e.target.name === 'code') $('#code-error').hidden = true;
+});
+addEventListener('hashchange', () => { steps++; dlg.close(); render(); });
 render();
